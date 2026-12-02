@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Hexagonal ports for payment clock timestamps and audit persistence.
+
+pub port PaymentClockPort {
+    fn now_ms(&self) -> i64
+        ensures result >= 0;
+
+    fn tick_ms(&mut self, delta_ms: i64) -> i64
+        requires delta_ms >= 0
+        ensures result >= 0;
+}
+
+pub port AuditSinkPort {
+    fn record_entry(&mut self, tx_id: i64, from_label: str, to_label: str, reason: str, timestamp_ms: i64) -> i64
+        requires tx_id >= 0 && from_label.len() > 0 && to_label.len() > 0 && timestamp_ms >= 0
+        ensures result >= 1;
+
+    fn entry_count(&self) -> i64
+        ensures result >= 0;
+}

@@ -1,0 +1,50 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// In-memory adapter for packet frame sequencing and telemetry recording.
+
+#[capabilities(pure)]
+
+use ports::packet_ports::*;
+
+#[derive(Copy)]
+pub struct RecordedFrame {
+    pub packet_type: i64,
+    pub sequence_id: i64,
+    pub payload_len: i64,
+}
+
+pub struct InMemoryFrameSink {
+    seq: i64,
+    frames: Vec<RecordedFrame>,
+}
+
+impl InMemoryFrameSink {
+    pub fn new() -> InMemoryFrameSink {
+        InMemoryFrameSink { seq: 1, frames: Vec::<RecordedFrame>::new() }
+    }
+
+    pub fn get_frame(&self, idx: i64) -> RecordedFrame
+        requires idx >= 0 {
+        self.frames.get(idx)
+    }
+}
+
+impl PacketFramePort for InMemoryFrameSink {
+    pub fn next_sequence_id(&mut self) -> i64
+        ensures result >= 1 {
+        let current = self.seq;
+        self.seq += 1;
+        current
+    }
+
+    pub fn record_frame(&mut self, packet_type: i64, sequence_id: i64, payload_len: i64) -> i64
+        requires packet_type >= 1 && sequence_id >= 0 && payload_len >= 0
+        ensures result >= 1 {
+        self.frames.push(RecordedFrame { packet_type: packet_type, sequence_id: sequence_id, payload_len: payload_len });
+        self.frames.len()
+    }
+
+    pub fn frame_count(&self) -> i64
+        ensures result >= 0 {
+        self.frames.len()
+    }
+}

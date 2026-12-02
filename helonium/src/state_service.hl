@@ -1,0 +1,74 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Hexagonal State Machine Lifecycle & Contention Execution Service.
+
+#[capabilities(pure)]
+
+use domain::state_machine::*;
+use domain::state_types::*;
+use ports::state_ports::*;
+
+pub service StateLifecycleService {
+    inject registry: &mut StateRegistryPort,
+}
+
+impl StateLifecycleService {
+    fn record_step(&mut self, machine_id: i64, proof: &TransitionProof) {
+        self.registry.record_transition(machine_id, proof.from_status().name(), proof.to_status().name(), proof.step_number(), proof.reason());
+    }
+
+    pub fn run_single_lifecycle(&mut self, id: i64, should_fail: bool) -> StateStatus
+        requires id >= 0 {
+        let sm = StateMachine::new(id, "payload_" + to_str(id));
+        let s1 = sm.start("worker_started");
+        self.record_step(id, &s1.proof);
+        let s2 = s1.machine.pause(if should_fail {
+        "resource_wait"
+    } else {
+        "throttle_input"
+    });
+        self.record_step(id, &s2.proof);
+        if should_fail {
+            let s3 = s2.machine.abort("unrecoverable_fault");
+            self.record_step(id, &s3.proof);
+            self.registry.mark_failed(id);
+            return s3.machine.status();
+        }
+        let s3 = s2.machine.resume("resume_input");
+        self.record_step(id, &s3.proof);
+        let s4 = s3.machine.complete("task_completed");
+        self.record_step(id, &s4.proof);
+        self.registry.mark_completed(id);
+        s4.machine.status()
+    }
+
+    pub fn run_batch_contention(&mut self, workers: i64, iterations_per_worker: i64) -> i64
+        requires workers >= 1 && iterations_per_worker >= 1
+        ensures result >= 1 {
+        let mut t_idx: i64 = 0;
+        while t_idx < workers {
+            let mut i: i64 = 0;
+            while i < iterations_per_worker {
+                let id = t_idx * 1000 + i;
+                let should_fail = i % 5 == 0;
+                self.run_single_lifecycle(id, should_fail);
+                i += 1;
+            }
+            t_idx += 1;
+        }
+        workers * iterations_per_worker
+    }
+
+    pub fn completed_count(&self) -> i64
+        ensures result >= 0 {
+        self.registry.completed_count()
+    }
+
+    pub fn failed_count(&self) -> i64
+        ensures result >= 0 {
+        self.registry.failed_count()
+    }
+}
+
+pub fn create_state_service(registry: &mut StateRegistryPort) -> StateLifecycleService {
+    StateLifecycleService { registry: registry }
+}

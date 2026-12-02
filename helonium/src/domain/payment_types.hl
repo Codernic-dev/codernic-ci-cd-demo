@@ -1,0 +1,152 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Fundamental Payment Types, Currencies, Money, and Transaction Models.
+
+#[capabilities(pure)]
+
+#[derive(Copy)]
+pub struct Money {
+    pub amount_cents: i64,
+    pub currency: Currency,
+}
+
+#[derive(Copy)]
+pub struct PaymentTx {
+    pub id: i64,
+    pub account_id: i64,
+    pub amount_cents: i64,
+    pub currency: Currency,
+    pub status: TxStatus,
+}
+
+#[derive(Copy)]
+pub enum Currency {
+    Eur,
+    Usd,
+    Gbp,
+    Jpy,
+}
+
+#[derive(Copy)]
+pub enum TxStatus {
+    Initiated,
+    Settled,
+    Rejected,
+}
+
+#[derive(Copy)]
+pub enum PaymentMethod {
+    CreditCard,
+    BankTransfer,
+    InstantWire,
+}
+
+impl Currency {
+    pub fn from_code(code: str) -> Option<Currency> {
+        if code == "EUR" {
+            return Option::<Currency>::Some(Currency::Eur);
+        }
+        if code == "USD" {
+            return Option::<Currency>::Some(Currency::Usd);
+        }
+        if code == "GBP" {
+            return Option::<Currency>::Some(Currency::Gbp);
+        }
+        if code == "JPY" {
+            return Option::<Currency>::Some(Currency::Jpy);
+        }
+        Option::<Currency>::None
+    }
+
+    pub fn code(&self) -> str
+        ensures result.len() == 3 {
+        match *self {
+            Currency::Eur => "EUR",
+            Currency::Usd => "USD",
+            Currency::Gbp => "GBP",
+            Currency::Jpy => "JPY",
+        }
+    }
+
+    pub fn minor_unit_decimals(&self) -> i64
+        ensures result >= 0 && result <= 2 {
+        match *self {
+            Currency::Jpy => 0,
+            Currency::Eur => 2,
+            Currency::Usd => 2,
+            Currency::Gbp => 2,
+        }
+    }
+
+    pub fn equals(&self, other: Currency) -> bool {
+        self.code() == other.code()
+    }
+}
+
+impl TxStatus {
+    pub fn as_str(&self) -> str
+        ensures result.len() > 0 {
+        match *self {
+            TxStatus::Initiated => "Initiated",
+            TxStatus::Settled => "Settled",
+            TxStatus::Rejected => "Rejected",
+        }
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        match *self {
+            TxStatus::Settled => true,
+            TxStatus::Rejected => true,
+            TxStatus::Initiated => false,
+        }
+    }
+
+    pub fn equals(&self, other: TxStatus) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Money {
+    pub fn new(amount_cents: i64, currency: Currency) -> Money
+        requires amount_cents >= 0
+        ensures result.amount_cents >= 0 {
+        Money { amount_cents: amount_cents, currency: currency }
+    }
+
+    pub fn add(&self, other: &Money) -> Result<Money, str>
+        requires self.amount_cents >= 0 && other.amount_cents >= 0 {
+        if !self.currency.equals(other.currency) {
+            return Result::<Money, str>::Err("Currency mismatch in monetary addition");
+        }
+        Result::<Money, str>::Ok(Money::new(self.amount_cents + other.amount_cents, self.currency))
+    }
+
+    pub fn sub(&self, other: &Money) -> Result<Money, str>
+        requires self.amount_cents >= 0 && other.amount_cents >= 0 {
+        if !self.currency.equals(other.currency) {
+            return Result::<Money, str>::Err("Currency mismatch in monetary subtraction");
+        }
+        if self.amount_cents < other.amount_cents {
+            return Result::<Money, str>::Err("Insufficient funds in monetary subtraction");
+        }
+        Result::<Money, str>::Ok(Money::new(self.amount_cents - other.amount_cents, self.currency))
+    }
+}
+
+impl PaymentTx {
+    pub fn new(id: i64, account_id: i64, amount_cents: i64, currency: Currency) -> PaymentTx
+        requires id >= 0 && account_id >= 0 && amount_cents >= 0 {
+        PaymentTx { id: id, account_id: account_id, amount_cents: amount_cents, currency: currency, status: TxStatus::Initiated }
+    }
+
+    pub fn settle(&mut self) {
+        self.status = TxStatus::Settled;
+    }
+
+    pub fn reject(&mut self) {
+        self.status = TxStatus::Rejected;
+    }
+
+    pub fn is_settled(&self) -> bool {
+        self.status.equals(TxStatus::Settled)
+    }
+}

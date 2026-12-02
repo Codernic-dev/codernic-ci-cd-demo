@@ -1,0 +1,147 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// In-memory adapter for state transition registry and audit log verification.
+
+#[capabilities(pure)]
+
+use domain::state_types::*;
+use ports::state_ports::*;
+
+#[derive(Copy)]
+pub struct IndexedTransition {
+    pub machine_id: i64,
+    pub rec: TransitionRecord,
+}
+
+pub struct InMemoryStateRegistry {
+    sequence: i64,
+    completed: i64,
+    failed: i64,
+    transitions: i64,
+    machine_ids: Vec<i64>,
+    entries: Vec<IndexedTransition>,
+}
+
+impl InMemoryStateRegistry {
+    pub fn new() -> InMemoryStateRegistry {
+        InMemoryStateRegistry { sequence: 0, completed: 0, failed: 0, transitions: 0, machine_ids: Vec::<i64>::new(), entries: Vec::<IndexedTransition>::new() }
+    }
+
+    pub fn sequence_count(&self) -> i64
+        ensures result >= 0 {
+        self.sequence
+    }
+
+    pub fn machine_count(&self) -> i64
+        ensures result >= 0 {
+        self.machine_ids.len()
+    }
+
+    fn log_for_machine(&self, machine_id: i64) -> TransitionLog {
+        let mut log = TransitionLog::new();
+        let mut i: i64 = 0;
+        while i < self.entries.len() {
+            let entry = self.entries.get(i);
+            if entry.machine_id == machine_id {
+                let proof = TransitionProof::new(entry.rec.from, entry.rec.to, entry.rec.step_number, entry.rec.reason);
+                log.record(&proof);
+            }
+            i += 1;
+        }
+        log
+    }
+
+    pub fn verify_all_consistent(&self, expected_machines: i64) -> bool
+        requires expected_machines >= 0 {
+        if self.completed + self.failed != expected_machines || self.machine_ids.len() != expected_machines {
+            return false;
+        }
+        let mut sum_transitions: i64 = 0;
+        let mut i: i64 = 0;
+        while i < self.machine_ids.len() {
+            let log = self.log_for_machine(self.machine_ids.get(i));
+            if !log.is_consistent() {
+                return false;
+            }
+            let terminal_ok = match log.last_record() {
+                Option::Some(rec) => rec.to.is_terminal(),
+                Option::None => false,
+            };
+            if !terminal_ok {
+                return false;
+            }
+            sum_transitions += log.len();
+            i += 1;
+        }
+        sum_transitions == self.transitions && self.sequence == self.transitions
+    }
+
+    fn track_machine_id(&mut self, machine_id: i64) {
+        let mut i: i64 = 0;
+        while i < self.machine_ids.len() {
+            if self.machine_ids.get(i) == machine_id {
+                return;
+            }
+            i += 1;
+        }
+        self.machine_ids.push(machine_id);
+    }
+}
+
+impl StateRegistryPort for InMemoryStateRegistry {
+    pub fn record_transition(&mut self, machine_id: i64, from_code: str, to_code: str, step_number: i64, reason: str) -> i64
+        requires machine_id >= 0 && from_code.len() > 0 && to_code.len() > 0 && step_number >= 1
+        ensures result >= 0 {
+        let seq = self.sequence;
+        self.sequence += 1;
+        self.transitions += 1;
+        self.track_machine_id(machine_id);
+        let proof = TransitionProof::new(parse_status(from_code), parse_status(to_code), step_number, reason);
+        self.entries.push(IndexedTransition { machine_id: machine_id, rec: proof.to_record() });
+        seq
+    }
+
+    pub fn mark_completed(&mut self, machine_id: i64) -> i64
+        requires machine_id >= 0
+        ensures result >= 1 {
+        self.completed += 1;
+        self.completed
+    }
+
+    pub fn mark_failed(&mut self, machine_id: i64) -> i64
+        requires machine_id >= 0
+        ensures result >= 1 {
+        self.failed += 1;
+        self.failed
+    }
+
+    pub fn completed_count(&self) -> i64
+        ensures result >= 0 {
+        self.completed
+    }
+
+    pub fn failed_count(&self) -> i64
+        ensures result >= 0 {
+        self.failed
+    }
+
+    pub fn total_transitions(&self) -> i64
+        ensures result >= 0 {
+        self.transitions
+    }
+}
+
+fn parse_status(label: str) -> StateStatus {
+    if label == "Created" {
+        return StateStatus::Created;
+    }
+    if label == "Running" {
+        return StateStatus::Running;
+    }
+    if label == "Paused" {
+        return StateStatus::Paused;
+    }
+    if label == "Completed" {
+        return StateStatus::Completed;
+    }
+    StateStatus::Failed
+}

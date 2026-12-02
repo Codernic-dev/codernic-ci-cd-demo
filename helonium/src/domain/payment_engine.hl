@@ -1,0 +1,159 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Payment Approval State Machine, Antifraud Rules, and Audit Log Domain.
+
+#[capabilities(pure)]
+
+use domain::payment_types::*;
+
+#[derive(Copy)]
+pub struct AuditEntry {
+    pub tx_id: i64,
+    pub from_state: PaymentState,
+    pub to_state: PaymentState,
+    pub reason: str,
+    pub timestamp_ms: i64,
+}
+
+pub struct ApprovalStateMachine {
+    pub auto_approval_limit_cents: i64,
+    pub audit_log: Vec<AuditEntry>,
+    pub processed_count: i64,
+}
+
+#[derive(Copy)]
+struct TransitionOutcome {
+    next_state: PaymentState,
+    reason: str,
+}
+
+#[derive(Copy)]
+pub struct AntifraudRule {
+    pub max_amount_cents: i64,
+}
+
+#[derive(Copy)]
+pub struct PaymentBatchStats {
+    pub settled_count: i64,
+    pub rejected_count: i64,
+    pub total_volume_cents: i64,
+}
+
+#[derive(Copy)]
+pub enum PaymentState {
+    Initiated,
+    PendingReview,
+    Approved,
+    Settled,
+    Rejected,
+}
+
+#[derive(Copy)]
+pub enum PaymentEvent {
+    RequestReview,
+    Approve,
+    Settle,
+    Reject(str),
+}
+
+impl PaymentState {
+    pub fn as_str(&self) -> str
+        ensures result.len() > 0 {
+        match *self {
+            PaymentState::Initiated => "Initiated",
+            PaymentState::PendingReview => "PendingReview",
+            PaymentState::Approved => "Approved",
+            PaymentState::Settled => "Settled",
+            PaymentState::Rejected => "Rejected",
+        }
+    }
+
+    pub fn equals(&self, other: PaymentState) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl ApprovalStateMachine {
+    pub fn new(auto_approval_limit_cents: i64) -> ApprovalStateMachine
+        requires auto_approval_limit_cents >= 0 {
+        ApprovalStateMachine { auto_approval_limit_cents: auto_approval_limit_cents, audit_log: Vec::<AuditEntry>::new(), processed_count: 0 }
+    }
+
+    pub fn evaluate_tx(&mut self, tx_id: i64, amount_cents: i64, clock_ms: i64) -> PaymentState
+        requires tx_id >= 0 && amount_cents >= 0 && clock_ms >= 0 {
+        self.processed_count += 1;
+        let next_state = if amount_cents <= self.auto_approval_limit_cents {
+            PaymentState::Approved
+        } else {
+            PaymentState::PendingReview
+        };
+        let reason = if amount_cents <= self.auto_approval_limit_cents {
+            "Automatic threshold validation passed"
+        } else {
+            "Amount exceeds automatic limit"
+        };
+        self.log_transition(tx_id, PaymentState::Initiated, next_state, reason, clock_ms);
+        next_state
+    }
+
+    pub fn apply_event(&mut self, tx_id: i64, current: PaymentState, event: PaymentEvent, clock_ms: i64) -> Result<PaymentState, str>
+        requires tx_id >= 0 && clock_ms >= 0 {
+        let outcome = transition_for(current, event)?;
+        self.log_transition(tx_id, current, outcome.next_state, outcome.reason, clock_ms);
+        Result::<PaymentState, str>::Ok(outcome.next_state)
+    }
+
+    fn log_transition(&mut self, tx_id: i64, from_state: PaymentState, to_state: PaymentState, reason: str, timestamp_ms: i64) {
+        self.audit_log.push(AuditEntry { tx_id: tx_id, from_state: from_state, to_state: to_state, reason: reason, timestamp_ms: timestamp_ms });
+    }
+
+    pub fn audit_entries_for(&self, tx_id: i64) -> Vec<AuditEntry> {
+        let mut matches = Vec::<AuditEntry>::new();
+        let mut i: i64 = 0;
+        while i < self.audit_log.len() {
+            let entry = self.audit_log.get(i);
+            if entry.tx_id == tx_id {
+                matches.push(entry);
+            }
+            i += 1;
+        }
+        matches
+    }
+}
+
+impl AntifraudRule {
+    pub fn new(max_amount_cents: i64) -> AntifraudRule
+        requires max_amount_cents >= 0 {
+        AntifraudRule { max_amount_cents: max_amount_cents }
+    }
+
+    pub fn evaluate(&self, amount_cents: i64) -> bool
+        requires amount_cents >= 0 {
+        amount_cents <= self.max_amount_cents
+    }
+}
+
+impl PaymentBatchStats {
+    pub fn new() -> PaymentBatchStats {
+        PaymentBatchStats { settled_count: 0, rejected_count: 0, total_volume_cents: 0 }
+    }
+}
+
+fn transition_for(current: PaymentState, event: PaymentEvent) -> Result<TransitionOutcome, str> {
+    match current {
+        PaymentState::Initiated => match event {
+            PaymentEvent::RequestReview => Result::<TransitionOutcome, str>::Ok(TransitionOutcome { next_state: PaymentState::PendingReview, reason: "Routed to compliance queue" }),
+            PaymentEvent::Reject(r) => Result::<TransitionOutcome, str>::Ok(TransitionOutcome { next_state: PaymentState::Rejected, reason: "Direct rejection: " + r }),
+            _ => Result::<TransitionOutcome, str>::Err("Illegal state transition from Initiated"),
+        },
+        PaymentState::PendingReview => match event {
+            PaymentEvent::Approve => Result::<TransitionOutcome, str>::Ok(TransitionOutcome { next_state: PaymentState::Approved, reason: "Compliance officer approved" }),
+            PaymentEvent::Reject(r) => Result::<TransitionOutcome, str>::Ok(TransitionOutcome { next_state: PaymentState::Rejected, reason: "Review rejected: " + r }),
+            _ => Result::<TransitionOutcome, str>::Err("Illegal state transition from PendingReview"),
+        },
+        PaymentState::Approved => match event {
+            PaymentEvent::Settle => Result::<TransitionOutcome, str>::Ok(TransitionOutcome { next_state: PaymentState::Settled, reason: "Settlement executed successfully" }),
+            _ => Result::<TransitionOutcome, str>::Err("Illegal state transition from Approved"),
+        },
+        _ => Result::<TransitionOutcome, str>::Err("Illegal transition from terminal state"),
+    }
+}

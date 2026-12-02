@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Hexagonal Zero-Copy Packet Parsing and Serialization Service.
+
+#[capabilities(pure)]
+
+use domain::zero_copy_codec::*;
+use domain::zero_copy_errors::*;
+use domain::zero_copy_header::*;
+use ports::packet_ports::*;
+
+pub service ZeroCopyPacketService {
+    inject frames: &mut PacketFramePort,
+}
+
+impl ZeroCopyPacketService {
+    pub fn decode_and_track(&mut self, buf: &Bytes) -> Result<ParsedPacket, ParseError> {
+        let parsed = PacketHeader::parse_with_remainder(buf)?;
+        self.frames.record_frame(parsed.header.packet_type.to_u8(), parsed.header.sequence_id, parsed.header.payload_len);
+        Result::<ParsedPacket, ParseError>::Ok(parsed)
+    }
+
+    pub fn build_header(&mut self, packet_type: PacketType, flags: i64, payload_len: i64, enable_checksum: bool) -> PacketHeader
+        requires flags >= 0 && payload_len >= 0 {
+        let seq = self.frames.next_sequence_id();
+        PacketHeader { magic: "CDNC", version: protocol_version(), packet_type: packet_type, flags: flags, sequence_id: seq, payload_len: payload_len, checksum: if enable_checksum {
+        1
+    } else {
+        0
+    } }
+    }
+
+    pub fn encode_and_track(&mut self, header: &PacketHeader) -> Bytes
+        ensures result.len() == 20 {
+        let wire = header.serialize_to_bytes();
+        self.frames.record_frame(header.packet_type.to_u8(), header.sequence_id, header.payload_len);
+        wire
+    }
+
+    pub fn tracked_count(&self) -> i64
+        ensures result >= 0 {
+        self.frames.frame_count()
+    }
+}
+
+pub fn create_packet_service(frames: &mut PacketFramePort) -> ZeroCopyPacketService {
+    ZeroCopyPacketService { frames: frames }
+}

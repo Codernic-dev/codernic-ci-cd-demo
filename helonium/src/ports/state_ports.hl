@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Hexagonal port for state transition registry and lifecycle accounting.
+
+pub port StateRegistryPort {
+    fn record_transition(&mut self, machine_id: i64, from_code: str, to_code: str, step_number: i64, reason: str) -> i64
+        requires machine_id >= 0 && from_code.len() > 0 && to_code.len() > 0 && step_number >= 1
+        ensures result >= 0;
+
+    fn mark_completed(&mut self, machine_id: i64) -> i64
+        requires machine_id >= 0
+        ensures result >= 1;
+
+    fn mark_failed(&mut self, machine_id: i64) -> i64
+        requires machine_id >= 0
+        ensures result >= 1;
+
+    fn completed_count(&self) -> i64
+        ensures result >= 0;
+
+    fn failed_count(&self) -> i64
+        ensures result >= 0;
+
+    fn total_transitions(&self) -> i64
+        ensures result >= 0;
+}

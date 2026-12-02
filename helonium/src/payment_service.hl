@@ -1,0 +1,61 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Hexagonal Payment Approval & Antifraud Processing Service.
+
+#[capabilities(pure)]
+
+use domain::payment_engine::*;
+use domain::payment_types::*;
+use ports::payment_ports::*;
+
+pub service PaymentService {
+    inject clock: &mut PaymentClockPort,
+    inject audit: &mut AuditSinkPort,
+}
+
+impl PaymentService {
+    pub fn evaluate_and_audit(&mut self, machine: &mut ApprovalStateMachine, tx_id: i64, amount_cents: i64) -> PaymentState
+        requires tx_id >= 0 && amount_cents >= 0 {
+        let now = self.clock.now_ms();
+        let next_state = machine.evaluate_tx(tx_id, amount_cents, now);
+        let reason = if amount_cents <= machine.auto_approval_limit_cents {
+            "Automatic threshold validation passed"
+        } else {
+            "Amount exceeds automatic limit"
+        };
+        self.audit.record_entry(tx_id, "Initiated", next_state.as_str(), reason, now);
+        next_state
+    }
+
+    pub fn transition_and_audit(&mut self, machine: &mut ApprovalStateMachine, tx_id: i64, current: PaymentState, event: PaymentEvent) -> Result<PaymentState, str>
+        requires tx_id >= 0 {
+        let now = self.clock.tick_ms(100);
+        let next_state = machine.apply_event(tx_id, current, event, now)?;
+        self.audit.record_entry(tx_id, current.as_str(), next_state.as_str(), "Transition applied", now);
+        Result::<PaymentState, str>::Ok(next_state)
+    }
+
+    pub fn process_tx(&mut self, rule: &AntifraudRule, stats: &mut PaymentBatchStats, mut tx: PaymentTx) -> PaymentTx
+        requires tx.amount_cents >= 0 {
+        let now = self.clock.now_ms();
+        if !rule.evaluate(tx.amount_cents) {
+            tx.reject();
+            stats.rejected_count += 1;
+            self.audit.record_entry(tx.id, "Initiated", "Rejected", "Antifraud limit exceeded", now);
+        } else {
+            tx.settle();
+            stats.settled_count += 1;
+            stats.total_volume_cents += tx.amount_cents;
+            self.audit.record_entry(tx.id, "Initiated", "Settled", "Antifraud cleared", now);
+        }
+        tx
+    }
+
+    pub fn audit_count(&self) -> i64
+        ensures result >= 0 {
+        self.audit.entry_count()
+    }
+}
+
+pub fn create_payment_service(clock: &mut PaymentClockPort, audit: &mut AuditSinkPort) -> PaymentService {
+    PaymentService { clock: clock, audit: audit }
+}

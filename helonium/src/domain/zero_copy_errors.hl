@@ -1,0 +1,132 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Exhaustive Zero-Copy Parsing Error Enumeration and Diagnostics.
+
+#[capabilities(pure)]
+
+#[derive(Copy)]
+pub struct ByteMismatch {
+    pub expected: i64,
+    pub found: i64,
+    pub offset: i64,
+}
+
+#[derive(Copy)]
+pub struct TokenSpan {
+    pub text: str,
+    pub offset: i64,
+}
+
+#[derive(Copy)]
+pub struct RangeBounds {
+    pub first: i64,
+    pub second: i64,
+}
+
+#[derive(Copy)]
+pub struct ChecksumError {
+    pub expected: i64,
+    pub computed: i64,
+    pub offset: i64,
+}
+
+#[derive(Copy)]
+pub enum ParseError {
+    UnexpectedEof(i64),
+    UnexpectedByte(ByteMismatch),
+    InvalidToken(TokenSpan),
+    InvalidUtf8(RangeBounds),
+    InvalidNumber(TokenSpan),
+    BufferTooSmall(RangeBounds),
+    DelimiterNotFound(RangeBounds),
+    InvalidHeader(TokenSpan),
+    ChecksumMismatch(ChecksumError),
+    NestingOverflow(RangeBounds),
+    TrailingBytes(RangeBounds),
+}
+
+impl ParseError {
+    pub fn unexpected_eof(expected_bytes: i64) -> ParseError {
+        ParseError::UnexpectedEof(expected_bytes)
+    }
+
+    pub fn unexpected_byte(expected: i64, found: i64, offset: i64) -> ParseError {
+        ParseError::UnexpectedByte(ByteMismatch { expected: expected, found: found, offset: offset })
+    }
+
+    pub fn invalid_token(token: str, offset: i64) -> ParseError {
+        ParseError::InvalidToken(TokenSpan { text: token, offset: offset })
+    }
+
+    pub fn buffer_too_small(needed: i64, available: i64) -> ParseError {
+        ParseError::BufferTooSmall(RangeBounds { first: needed, second: available })
+    }
+
+    pub fn invalid_header(header: str, offset: i64) -> ParseError {
+        ParseError::InvalidHeader(TokenSpan { text: header, offset: offset })
+    }
+
+    pub fn checksum_mismatch(expected: i64, computed: i64, offset: i64) -> ParseError {
+        ParseError::ChecksumMismatch(ChecksumError { expected: expected, computed: computed, offset: offset })
+    }
+
+    pub fn offset(&self) -> Option<i64> {
+        match *self {
+            ParseError::UnexpectedEof(_) => Option::<i64>::None,
+            ParseError::BufferTooSmall(_) => Option::<i64>::None,
+            ParseError::UnexpectedByte(b) => Option::<i64>::Some(b.offset),
+            ParseError::InvalidToken(t) => Option::<i64>::Some(t.offset),
+            ParseError::InvalidUtf8(r) => Option::<i64>::Some(r.first),
+            ParseError::InvalidNumber(t) => Option::<i64>::Some(t.offset),
+            ParseError::DelimiterNotFound(r) => Option::<i64>::Some(r.second),
+            ParseError::InvalidHeader(t) => Option::<i64>::Some(t.offset),
+            ParseError::ChecksumMismatch(c) => Option::<i64>::Some(c.offset),
+            ParseError::NestingOverflow(r) => Option::<i64>::Some(r.second),
+            ParseError::TrailingBytes(r) => Option::<i64>::Some(r.second),
+        }
+    }
+
+    pub fn is_eof(&self) -> bool {
+        match *self {
+            ParseError::UnexpectedEof(_) => true,
+            _ => false,
+        }
+    }
+
+    pub fn kind_name(&self) -> str
+        ensures result.len() > 0 {
+        match *self {
+            ParseError::UnexpectedEof(_) => "UnexpectedEof",
+            ParseError::UnexpectedByte(_) => "UnexpectedByte",
+            ParseError::InvalidToken(_) => "InvalidToken",
+            ParseError::InvalidUtf8(_) => "InvalidUtf8",
+            ParseError::InvalidNumber(_) => "InvalidNumber",
+            ParseError::BufferTooSmall(_) => "BufferTooSmall",
+            ParseError::DelimiterNotFound(_) => "DelimiterNotFound",
+            ParseError::InvalidHeader(_) => "InvalidHeader",
+            ParseError::ChecksumMismatch(_) => "ChecksumMismatch",
+            ParseError::NestingOverflow(_) => "NestingOverflow",
+            ParseError::TrailingBytes(_) => "TrailingBytes",
+        }
+    }
+
+    pub fn format_message(&self) -> str
+        ensures result.len() > 0 {
+        match *self {
+            ParseError::UnexpectedEof(n) => "unexpected EOF, expected " + to_str(n) + " bytes",
+            ParseError::UnexpectedByte(b) => "unexpected byte " + to_str(b.found) + " (expected " + to_str(b.expected) + ") at offset " + to_str(b.offset),
+            ParseError::InvalidToken(t) => "invalid token '" + t.text + "' at offset " + to_str(t.offset),
+            ParseError::InvalidUtf8(r) => "invalid UTF-8 at offset " + to_str(r.first) + ", valid up to " + to_str(r.second),
+            ParseError::InvalidNumber(t) => "invalid number '" + t.text + "' at offset " + to_str(t.offset),
+            ParseError::BufferTooSmall(r) => "buffer too small: need " + to_str(r.first) + ", available " + to_str(r.second),
+            ParseError::DelimiterNotFound(r) => "delimiter byte " + to_str(r.first) + " not found from offset " + to_str(r.second),
+            ParseError::InvalidHeader(t) => "invalid header prefix '" + t.text + "' at offset " + to_str(t.offset),
+            ParseError::ChecksumMismatch(c) => "checksum error at offset " + to_str(c.offset) + ": expected " + to_str(c.expected) + ", got " + to_str(c.computed),
+            ParseError::NestingOverflow(r) => "nesting depth " + to_str(r.first) + " exceeded at offset " + to_str(r.second),
+            ParseError::TrailingBytes(r) => "trailing " + to_str(r.first) + " bytes at offset " + to_str(r.second),
+        }
+    }
+
+    pub fn equals(&self, other: ParseError) -> bool {
+        self.kind_name() == other.kind_name() && self.format_message() == other.format_message()
+    }
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "https://codernic.dev/schemas/cpk-v1.json",
+  "name": "@codernic/ci-cd-demo",
+  "version": "1.0.0",
+  "package_type": "software-package",
+  "description": "Codernic CI/CD Demo dual-stack workspace (Rust backend and Helonium v2.0 migration)",
+  "license": "LicenseRef-Codernic-Proprietary",
+  "layers": {
+    "backend": {
+      "language": "rust",
+      "kind": "crate",
+      "crate_name": "backend-rust",
+      "entry": "backend-rust/Cargo.toml"
+    },
+    "helonium": {
+      "language": "helonium",
+      "kind": "source",
+      "entry": "helonium/src/payment_service.hl"
+    }
+  }
+}

@@ -1,0 +1,95 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Cycle Detection and Backtracking Tracer for Directed Acyclic Graphs.
+
+#[capabilities(pure)]
+
+use domain::dag_cycle::*;
+use domain::dag_nodes::*;
+use domain::dag_store::*;
+
+#[derive(Copy)]
+struct DfsFrame {
+    node: NodeId,
+    dep_idx: i64,
+}
+
+pub fn has_cycle(store: &DagNodeStore) -> bool {
+    find_cycle(store).is_some()
+}
+
+pub fn find_cycle(store: &DagNodeStore) -> Option<CycleTrace> {
+    let ids = store.node_ids();
+    let mut i: i64 = 0;
+    while i < ids.len() {
+        let found = dfs_backtrack(store, ids.get(i));
+        if found.is_some() {
+            return found;
+        }
+        i += 1;
+    }
+    Option::<CycleTrace>::None
+}
+
+pub fn trace_cycle_from(store: &DagNodeStore, start: NodeId) -> Option<CycleTrace> {
+    dfs_backtrack(store, start)
+}
+
+fn dfs_backtrack(store: &DagNodeStore, start: NodeId) -> Option<CycleTrace> {
+    let mut visited = IdList::new();
+    let mut on_stack = IdList::new();
+    let mut path = IdList::new();
+    let mut stack = Vec::<DfsFrame>::new();
+    visited.push(start);
+    on_stack.push(start);
+    path.push(start);
+    stack.push(DfsFrame { node: start, dep_idx: 0 });
+    while stack.len() > 0 {
+        let top_idx = stack.len() - 1;
+        let frame = stack.get(top_idx);
+        let deps = store.dependencies_of(frame.node).unwrap_or(Vec::<NodeId>::new());
+        if frame.dep_idx >= deps.len() {
+            stack.remove(top_idx);
+            path.pop_last();
+            on_stack.remove_val(frame.node);
+        } else {
+            let dep = deps.get(frame.dep_idx);
+            stack.remove(top_idx);
+            stack.push(DfsFrame { node: frame.node, dep_idx: frame.dep_idx + 1 });
+            if on_stack.contains(dep) {
+                let pos = path.pos(dep);
+                let mut cycle_path = path.slice_vec(pos, path.len());
+                cycle_path.push(dep);
+                return Option::<CycleTrace>::Some(CycleTrace::new(cycle_path));
+            }
+            if !visited.contains(dep) {
+                visited.push(dep);
+                on_stack.push(dep);
+                path.push(dep);
+                stack.push(DfsFrame { node: dep, dep_idx: 0 });
+            }
+        }
+    }
+    Option::<CycleTrace>::None
+}
+
+pub fn find_all_cycles(store: &DagNodeStore) -> Vec<CycleTrace> {
+    let mut results = Vec::<CycleTrace>::new();
+    let mut seen_keys = Set::<str>::new();
+    let ids = store.node_ids();
+    let mut i: i64 = 0;
+    while i < ids.len() {
+        match trace_cycle_from(store, ids.get(i)) {
+            Option::Some(cycle) => {
+                let key = canonical_key(cycle.canonical());
+                if !seen_keys.contains(key) {
+                    seen_keys.insert(key);
+                    results.push(cycle);
+                }
+            },
+            Option::None => {
+            },
+        }
+        i += 1;
+    }
+    results
+}

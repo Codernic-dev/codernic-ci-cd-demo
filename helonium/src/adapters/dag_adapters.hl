@@ -1,0 +1,41 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// In-memory adapter for DAG cycle trace telemetry persistence.
+
+#[capabilities(pure)]
+
+use ports::dag_ports::*;
+
+#[derive(Copy)]
+pub struct RecordedCycle {
+    pub cycle_len: i64,
+    pub start_node: i64,
+}
+
+pub struct InMemoryDagTraceSink {
+    traces: Vec<RecordedCycle>,
+}
+
+impl InMemoryDagTraceSink {
+    pub fn new() -> InMemoryDagTraceSink {
+        InMemoryDagTraceSink { traces: Vec::<RecordedCycle>::new() }
+    }
+
+    pub fn get_trace(&self, idx: i64) -> RecordedCycle
+        requires idx >= 0 {
+        self.traces.get(idx)
+    }
+}
+
+impl DagTracePort for InMemoryDagTraceSink {
+    pub fn record_cycle(&mut self, cycle_len: i64, start_node: i64) -> i64
+        requires cycle_len >= 1 && start_node >= 0
+        ensures result >= 1 {
+        self.traces.push(RecordedCycle { cycle_len: cycle_len, start_node: start_node });
+        self.traces.len()
+    }
+
+    pub fn recorded_cycles_count(&self) -> i64
+        ensures result >= 0 {
+        self.traces.len()
+    }
+}

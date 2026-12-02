@@ -1,0 +1,183 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Sorted DAG Node Store with Dependency Validation and Ready Scheduling.
+
+#[capabilities(pure)]
+
+use domain::dag_nodes::*;
+
+pub struct DagNodeStore {
+    nodes: Vec<DagNodeMeta>,
+    edges: Vec<DagEdge>,
+}
+
+impl DagNodeStore {
+    pub fn new() -> DagNodeStore {
+        DagNodeStore { nodes: Vec::<DagNodeMeta>::new(), edges: Vec::<DagEdge>::new() }
+    }
+
+    pub fn len(&self) -> i64
+        ensures result >= 0 {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.len() == 0
+    }
+
+    fn index_of(&self, id: NodeId) -> Option<i64> {
+        let mut i: i64 = 0;
+        while i < self.nodes.len() {
+            if self.nodes.get(i).id.equals(id) {
+                return Option::<i64>::Some(i);
+            }
+            i += 1;
+        }
+        Option::<i64>::None
+    }
+
+    pub fn contains(&self, id: NodeId) -> bool {
+        self.index_of(id).is_some()
+    }
+
+    pub fn get(&self, id: NodeId) -> Option<DagNodeMeta> {
+        match self.index_of(id) {
+            Option::Some(idx) => Option::<DagNodeMeta>::Some(self.nodes.get(idx)),
+            Option::None => Option::<DagNodeMeta>::None,
+        }
+    }
+
+    pub fn insert(&mut self, node: DagNode) -> Result<i64, str> {
+        if self.contains(node.id) {
+            return Result::<i64, str>::Err("Duplicate node id: " + to_str(node.id.as_i64()));
+        }
+        let meta = DagNodeMeta { id: node.id, name: node.name, state: node.state, priority: node.priority };
+        self.nodes.push(meta);
+        let mut i: i64 = 0;
+        while i < node.dependencies.len() {
+            self.edges.push(DagEdge { node_id: node.id, dep_id: node.dependencies.get(i) });
+            i += 1;
+        }
+        Result::<i64, str>::Ok(self.nodes.len())
+    }
+
+    pub fn node_ids(&self) -> Vec<NodeId> {
+        let mut ids = Vec::<NodeId>::new();
+        let mut i: i64 = 0;
+        while i < self.nodes.len() {
+            ids.push(self.nodes.get(i).id);
+            i += 1;
+        }
+        sort_node_ids(ids)
+    }
+
+    pub fn dependencies_of(&self, id: NodeId) -> Result<Vec<NodeId>, str> {
+        if !self.contains(id) {
+            return Result::<Vec<NodeId>, str>::Err("Node not found: " + to_str(id.as_i64()));
+        }
+        let mut deps = Vec::<NodeId>::new();
+        let mut i: i64 = 0;
+        while i < self.edges.len() {
+            let e = self.edges.get(i);
+            if e.node_id.equals(id) {
+                deps.push(e.dep_id);
+            }
+            i += 1;
+        }
+        Result::<Vec<NodeId>, str>::Ok(deps)
+    }
+
+    pub fn dependents_of(&self, id: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::<NodeId>::new();
+        let mut i: i64 = 0;
+        while i < self.edges.len() {
+            let e = self.edges.get(i);
+            if e.dep_id.equals(id) {
+                out.push(e.node_id);
+            }
+            i += 1;
+        }
+        sort_node_ids(out)
+    }
+
+    pub fn root_nodes(&self) -> Vec<NodeId> {
+        let mut roots = Vec::<NodeId>::new();
+        let mut i: i64 = 0;
+        while i < self.nodes.len() {
+            let nid = self.nodes.get(i).id;
+            let deps = self.dependencies_of(nid).unwrap_or(Vec::<NodeId>::new());
+            if deps.len() == 0 {
+                roots.push(nid);
+            }
+            i += 1;
+        }
+        sort_node_ids(roots)
+    }
+
+    pub fn leaf_nodes(&self) -> Vec<NodeId> {
+        let mut leaves = Vec::<NodeId>::new();
+        let mut i: i64 = 0;
+        while i < self.nodes.len() {
+            let nid = self.nodes.get(i).id;
+            if self.dependents_of(nid).len() == 0 {
+                leaves.push(nid);
+            }
+            i += 1;
+        }
+        sort_node_ids(leaves)
+    }
+
+    pub fn validate_dependencies(&self) -> Result<bool, str> {
+        let mut i: i64 = 0;
+        while i < self.edges.len() {
+            let e = self.edges.get(i);
+            if !self.contains(e.dep_id) {
+                return Result::<bool, str>::Err("Node " + to_str(e.node_id.as_i64()) + " missing dependency " + to_str(e.dep_id.as_i64()));
+            }
+            i += 1;
+        }
+        Result::<bool, str>::Ok(true)
+    }
+
+    pub fn ready_nodes(&self) -> Vec<NodeId> {
+        let mut ready = Vec::<NodeId>::new();
+        let mut i: i64 = 0;
+        while i < self.nodes.len() {
+            let meta = self.nodes.get(i);
+            if meta.state.equals(NodeState::Pending) && self.all_deps_completed(meta.id) {
+                ready.push(meta.id);
+            }
+            i += 1;
+        }
+        sort_node_ids(ready)
+    }
+
+    fn all_deps_completed(&self, id: NodeId) -> bool {
+        let mut i: i64 = 0;
+        while i < self.edges.len() {
+            let e = self.edges.get(i);
+            if e.node_id.equals(id) {
+                let completed = match self.get(e.dep_id) {
+                    Option::Some(dep) => dep.state.equals(NodeState::Completed),
+                    Option::None => false,
+                };
+                if !completed {
+                    return false;
+                }
+            }
+            i += 1;
+        }
+        true
+    }
+
+    pub fn update_state(&mut self, id: NodeId, state: NodeState) -> Result<bool, str> {
+        let idx = match self.index_of(id) {
+            Option::Some(pos) => pos,
+            Option::None => {
+                return Result::<bool, str>::Err("Node not found: " + to_str(id.as_i64()));
+            },
+        };
+        let meta = self.nodes.get(idx);
+        self.nodes.set(idx, DagNodeMeta { id: meta.id, name: meta.name, state: state, priority: meta.priority });
+        Result::<bool, str>::Ok(true)
+    }
+}
