@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Unit and Physical Test Protocol suite for Payment Types, Engine, and Antifraud.
+
+use adapters::payment_adapters::*;
+use domain::payment_engine::*;
+use domain::payment_types::*;
+use payment_service::*;
+
+#[test]
+fn test_pay_core_types() {
+    let eur = Currency::from_code("EUR");
+    assert_eq(eur.is_some(), true);
+    assert_eq(Currency::from_code("USD").is_some(), true);
+    assert_eq(Currency::from_code("GBP").is_some(), true);
+    assert_eq(Currency::from_code("JPY").is_some(), true);
+    assert_eq(Currency::from_code("XYZ").is_none(), true);
+    assert_eq(Currency::Jpy.minor_unit_decimals(), 0);
+    assert_eq(Currency::Eur.minor_unit_decimals(), 2);
+    let mut tx = PaymentTx::new(101, 42, 50000, Currency::Eur);
+    assert_eq(tx.status.equals(TxStatus::Initiated), true);
+    assert_eq(tx.currency.equals(Currency::Eur), true);
+    assert_eq(tx.status.is_terminal(), false);
+    tx.settle();
+    assert_eq(tx.is_settled(), true);
+    assert_eq(tx.status.is_terminal(), true);
+    let m1 = Money::new(10000, Currency::Eur);
+    let m2 = Money::new(15000, Currency::Eur);
+    let sum = m1.add(&m2);
+    let sum_amount = match sum {
+        Result::Ok(s) => s.amount_cents,
+        Result::Err(_) => -1,
+    };
+    assert_eq(sum_amount, 25000);
+    let diff = m2.sub(&m1);
+    assert_eq(diff.is_ok(), true);
+    assert_eq(m1.sub(&m2).is_err(), true);
+    let usd_money = Money::new(500, Currency::Usd);
+    assert_eq(m1.add(&usd_money).is_err(), true);
+}
+
+#[test]
+fn test_pay_state_machine_and_service() {
+    let mut machine = ApprovalStateMachine::new(50000);
+    let mut clock = InMemoryPaymentClock::new(1700000000);
+    let mut audit = InMemoryAuditSink::new();
+    let mut svc = create_payment_service(&mut clock, &mut audit);
+    let state = svc.evaluate_and_audit(&mut machine, 1001, 25000);
+    assert_eq(state.equals(PaymentState::Approved), true);
+    let settled = svc.transition_and_audit(&mut machine, 1001, state, PaymentEvent::Settle);
+    assert_eq(settled.is_ok(), true);
+    assert_eq(machine.audit_log.len(), 2);
+    assert_eq(machine.audit_entries_for(1001).len(), 2);
+    assert_eq(svc.audit_count(), 2);
+    let high_state = svc.evaluate_and_audit(&mut machine, 1002, 95000);
+    assert_eq(high_state.equals(PaymentState::PendingReview), true);
+    let rejected = svc.transition_and_audit(&mut machine, 1002, high_state, PaymentEvent::Reject("AML flag"));
+    assert_eq(rejected.is_ok(), true);
+    assert_eq(machine.processed_count, 2);
+}
+
+#[test]
+fn test_pay_ptp_batch_load_benchmark() {
+    let mut clock = InMemoryPaymentClock::new(1700000000);
+    let mut audit = InMemoryAuditSink::new();
+    let mut svc = create_payment_service(&mut clock, &mut audit);
+    let rule = AntifraudRule::new(100000);
+    let mut stats = PaymentBatchStats::new();
+    let mut t_idx: i64 = 0;
+    while t_idx < 4 {
+        let mut i: i64 = 0;
+        while i < 250 {
+            let amount = if i % 10 == 0 {
+                150000
+            } else {
+                1000
+            };
+            let tx = PaymentTx::new(t_idx * 10000 + i, t_idx + 1, amount, Currency::Eur);
+            let out = svc.process_tx(&rule, &mut stats, tx);
+            assert_eq(out.currency.equals(Currency::Eur), true);
+            i += 1;
+        }
+        t_idx += 1;
+    }
+    assert_eq(stats.settled_count + stats.rejected_count, 1000);
+    assert_eq(stats.rejected_count, 100);
+    assert_eq(stats.settled_count, 900);
+    assert_eq(stats.total_volume_cents, 900000);
+    assert_eq(svc.audit_count(), 1000);
+}

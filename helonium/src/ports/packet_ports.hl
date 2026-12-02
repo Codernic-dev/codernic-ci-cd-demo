@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Hexagonal port for zero-copy packet frame sequencing and telemetry.
+
+pub port PacketFramePort {
+    fn next_sequence_id(&mut self) -> i64
+        ensures result >= 1;
+
+    fn record_frame(&mut self, packet_type: i64, sequence_id: i64, payload_len: i64) -> i64
+        requires packet_type >= 1 && sequence_id >= 0 && payload_len >= 0
+        ensures result >= 1;
+
+    fn frame_count(&self) -> i64
+        ensures result >= 0;
+}

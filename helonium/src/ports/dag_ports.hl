@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Hexagonal port for DAG cycle trace persistence and diagnostics.
+
+pub port DagTracePort {
+    fn record_cycle(&mut self, cycle_len: i64, start_node: i64) -> i64
+        requires cycle_len >= 1 && start_node >= 0
+        ensures result >= 1;
+
+    fn recorded_cycles_count(&self) -> i64
+        ensures result >= 0;
+}

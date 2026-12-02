@@ -1,0 +1,83 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Unit tests for Zero-Copy ParseError and PacketHeader parser/serializer.
+
+use adapters::packet_adapters::*;
+use domain::zero_copy_codec::*;
+use domain::zero_copy_errors::*;
+use domain::zero_copy_header::*;
+use zero_copy_service::*;
+
+#[test]
+fn test_zc_parse_errors() {
+    let err_eof = ParseError::unexpected_eof(4);
+    assert_eq(err_eof.is_eof(), true);
+    assert_eq(err_eof.offset().is_none(), true);
+    assert_eq(err_eof.kind_name(), "UnexpectedEof");
+    let err_byte = ParseError::unexpected_byte(58, 61, 12);
+    assert_eq(err_byte.is_eof(), false);
+    assert_eq(err_byte.offset().unwrap_or(-1), 12);
+    assert_eq(err_byte.kind_name(), "UnexpectedByte");
+    let err_tok = ParseError::invalid_token("KEYWORD", 35);
+    assert_eq(err_tok.offset().unwrap_or(-1), 35);
+    assert_eq(err_tok.kind_name(), "InvalidToken");
+    let err_hdr = ParseError::invalid_header("HDR", 0);
+    assert_eq(err_hdr.offset().unwrap_or(-1), 0);
+    assert_eq(err_hdr.format_message().contains("HDR"), true);
+    let copy_check = err_eof;
+    assert_eq(copy_check.equals(err_eof), true);
+}
+
+#[test]
+fn test_zc_parse_header_roundtrip_and_service() {
+    let mut sink = InMemoryFrameSink::new();
+    let mut svc = create_packet_service(&mut sink);
+    let hdr = svc.build_header(PacketType::Data, flag_priority(), 64, true);
+    let wire = svc.encode_and_track(&hdr);
+    assert_eq(wire.len(), header_size());
+    let parsed_res = svc.decode_and_track(&wire);
+    assert_eq(parsed_res.is_ok(), true);
+    let parsed_ok = match parsed_res {
+        Result::Ok(p) => p.header.version == protocol_version() && p.header.packet_type.equals(PacketType::Data) && p.header.sequence_id == 1 && p.header.payload_len == 64 && p.header.is_flag_set(flag_priority()) && p.header.is_flag_set(flag_none()) && !p.header.is_flag_set(flag_compressed()) && !p.header.is_flag_set(flag_encrypted()) && p.remainder_len == 0,
+        Result::Err(_) => false,
+    };
+    assert_eq(parsed_ok, true);
+    assert_eq(svc.tracked_count(), 2);
+}
+
+#[test]
+fn test_zc_parse_header_error_cases() {
+    let short_buf = Bytes::from_str("CDNC");
+    let short_res = PacketHeader::parse(&short_buf);
+    assert_eq(short_res.is_err(), true);
+    let short_kind = match short_res {
+        Result::Ok(_) => "",
+        Result::Err(e) => e.kind_name(),
+    };
+    assert_eq(short_kind, "BufferTooSmall");
+    let mut bad_magic = Bytes::from_str("BAD!1234567890123456");
+    let magic_res = PacketHeader::parse(&bad_magic);
+    assert_eq(magic_res.is_err(), true);
+    let magic_kind = match magic_res {
+        Result::Ok(_) => "",
+        Result::Err(e) => e.kind_name(),
+    };
+    assert_eq(magic_kind, "InvalidHeader");
+    let mut raw = Bytes::new();
+    raw.push(67);
+    raw.push(68);
+    raw.push(78);
+    raw.push(67);
+    raw.push(1);
+    raw.push(1);
+    raw.push(0);
+    raw.push(0);
+    push_u32_be(&mut raw, 42);
+    push_u32_be(&mut raw, 128);
+    push_u32_be(&mut raw, 999999);
+    let csum_res = PacketHeader::parse(&raw);
+    let csum_kind = match csum_res {
+        Result::Ok(_) => "",
+        Result::Err(e) => e.kind_name(),
+    };
+    assert_eq(csum_kind, "ChecksumMismatch");
+}

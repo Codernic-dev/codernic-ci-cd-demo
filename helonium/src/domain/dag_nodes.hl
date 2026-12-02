@@ -1,0 +1,141 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Dependency Node Structure, State Enum, and Sorted Store by Identifier.
+
+#[capabilities(pure)]
+
+#[derive(Copy)]
+pub struct NodeId {
+    pub value: i64,
+}
+
+#[derive(Copy)]
+pub struct DagNodeMeta {
+    pub id: NodeId,
+    pub name: str,
+    pub state: NodeState,
+    pub priority: i64,
+}
+
+#[derive(Copy)]
+pub struct DagEdge {
+    pub node_id: NodeId,
+    pub dep_id: NodeId,
+}
+
+pub struct DagNode {
+    pub id: NodeId,
+    pub name: str,
+    pub dependencies: Vec<NodeId>,
+    pub state: NodeState,
+    pub priority: i64,
+}
+
+#[derive(Copy)]
+pub enum NodeState {
+    Pending,
+    Ready,
+    Running,
+    Completed,
+    Failed,
+    Skipped,
+}
+
+impl NodeId {
+    pub fn new(id: i64) -> NodeId
+        requires id >= 0 {
+        NodeId { value: id }
+    }
+
+    pub fn as_i64(&self) -> i64
+        ensures result >= 0 {
+        self.value
+    }
+
+    pub fn label(&self) -> str
+        ensures result.len() > 5 {
+        "node_" + to_str(self.value)
+    }
+
+    pub fn equals(&self, other: NodeId) -> bool {
+        self.value == other.value
+    }
+}
+
+impl NodeState {
+    pub fn code(&self) -> i64 {
+        match *self {
+            NodeState::Pending => 0,
+            NodeState::Ready => 1,
+            NodeState::Running => 2,
+            NodeState::Completed => 3,
+            NodeState::Failed => 4,
+            NodeState::Skipped => 5,
+        }
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        match *self {
+            NodeState::Completed => true,
+            NodeState::Failed => true,
+            NodeState::Skipped => true,
+            _ => false,
+        }
+    }
+
+    pub fn equals(&self, other: NodeState) -> bool {
+        self.code() == other.code()
+    }
+}
+
+impl DagNode {
+    pub fn new(id: NodeId, name: str) -> DagNode
+        requires name.len() > 0 {
+        DagNode { id: id, name: name, dependencies: Vec::<NodeId>::new(), state: NodeState::Pending, priority: 0 }
+    }
+
+    pub fn with_priority(mut self, priority: i64) -> DagNode {
+        self.priority = priority;
+        self
+    }
+
+    pub fn add_dependency(&mut self, dep: NodeId) {
+        if !self.has_dependency(dep) {
+            self.dependencies.push(dep);
+        }
+    }
+
+    pub fn has_dependency(&self, dep: NodeId) -> bool {
+        let mut i: i64 = 0;
+        while i < self.dependencies.len() {
+            let item = self.dependencies.get(i);
+            if item.value == dep.value {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn set_state(&mut self, state: NodeState) {
+        self.state = state;
+    }
+}
+
+pub fn sort_node_ids(mut ids: Vec<NodeId>) -> Vec<NodeId> {
+    let n = ids.len();
+    let mut i: i64 = 0;
+    while i < n {
+        let mut j = i + 1;
+        while j < n {
+            let a = ids.get(i);
+            let b = ids.get(j);
+            if b.value < a.value {
+                ids.set(i, b);
+                ids.set(j, a);
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    ids
+}

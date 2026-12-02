@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Hexagonal DAG Validation, Scheduling, and Cycle Diagnostics Service.
+
+#[capabilities(pure)]
+
+use domain::dag_cycle::*;
+use domain::dag_nodes::*;
+use domain::dag_store::*;
+use domain::dag_tracer::*;
+use ports::dag_ports::*;
+
+pub service DagVerificationService {
+    inject traces: &mut DagTracePort,
+}
+
+impl DagVerificationService {
+    pub fn verify_acyclic(&mut self, store: &DagNodeStore) -> Result<bool, str> {
+        store.validate_dependencies()?;
+        match find_cycle(store) {
+            Option::Some(cycle) => {
+                let start = if cycle.len() > 0 {
+                    cycle.path.get(0).as_i64()
+                } else {
+                    0
+                };
+                self.traces.record_cycle(cycle.cycle_length(), start);
+                Result::<bool, str>::Ok(false)
+            },
+            Option::None => Result::<bool, str>::Ok(true),
+        }
+    }
+
+    pub fn diagnose_all_cycles(&mut self, store: &DagNodeStore) -> Vec<CycleTrace> {
+        let cycles = find_all_cycles(store);
+        let mut i: i64 = 0;
+        while i < cycles.len() {
+            let mut tmp = find_all_cycles(store);
+            let c = tmp.remove(i);
+            let start = if c.len() > 0 {
+                c.path.get(0).as_i64()
+            } else {
+                0
+            };
+            self.traces.record_cycle(c.cycle_length(), start);
+            i += 1;
+        }
+        cycles
+    }
+
+    pub fn ready_schedule(&self, store: &DagNodeStore) -> Vec<NodeId> {
+        store.ready_nodes()
+    }
+
+    pub fn recorded_count(&self) -> i64
+        ensures result >= 0 {
+        self.traces.recorded_cycles_count()
+    }
+}
+
+pub fn create_dag_service(traces: &mut DagTracePort) -> DagVerificationService {
+    DagVerificationService { traces: traces }
+}

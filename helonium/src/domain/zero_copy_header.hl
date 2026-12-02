@@ -1,0 +1,147 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Zero-Copy Network Packet Header Parser and Serializer.
+
+#[capabilities(pure)]
+
+use domain::zero_copy_codec::*;
+use domain::zero_copy_errors::*;
+
+#[derive(Copy)]
+pub struct PacketHeader {
+    pub magic: str,
+    pub version: i64,
+    pub packet_type: PacketType,
+    pub flags: i64,
+    pub sequence_id: i64,
+    pub payload_len: i64,
+    pub checksum: i64,
+}
+
+#[derive(Copy)]
+pub struct ParsedPacket {
+    pub header: PacketHeader,
+    pub remainder_offset: i64,
+    pub remainder_len: i64,
+}
+
+#[derive(Copy)]
+pub enum PacketType {
+    Data,
+    Ack,
+    Heartbeat,
+    Control,
+    Reset,
+}
+
+impl PacketType {
+    pub fn from_u8(val: i64) -> Option<PacketType> {
+        if val == 1 {
+            return Option::<PacketType>::Some(PacketType::Data);
+        }
+        if val == 2 {
+            return Option::<PacketType>::Some(PacketType::Ack);
+        }
+        if val == 3 {
+            return Option::<PacketType>::Some(PacketType::Heartbeat);
+        }
+        if val == 4 {
+            return Option::<PacketType>::Some(PacketType::Control);
+        }
+        if val == 5 {
+            return Option::<PacketType>::Some(PacketType::Reset);
+        }
+        Option::<PacketType>::None
+    }
+
+    pub fn to_u8(&self) -> i64
+        ensures result >= 1 && result <= 5 {
+        match *self {
+            PacketType::Data => 1,
+            PacketType::Ack => 2,
+            PacketType::Heartbeat => 3,
+            PacketType::Control => 4,
+            PacketType::Reset => 5,
+        }
+    }
+
+    pub fn equals(&self, other: PacketType) -> bool {
+        self.to_u8() == other.to_u8()
+    }
+}
+
+impl PacketHeader {
+    pub fn parse(buf: &Bytes) -> Result<PacketHeader, ParseError> {
+        let parsed = PacketHeader::parse_with_remainder(buf)?;
+        Result::<PacketHeader, ParseError>::Ok(parsed.header)
+    }
+
+    pub fn parse_with_remainder(buf: &Bytes) -> Result<ParsedPacket, ParseError> {
+        let ver = validate_prefix(buf)?;
+        let ptype = match PacketType::from_u8(buf.get(5)) {
+            Option::Some(pt) => pt,
+            Option::None => {
+                return Result::<ParsedPacket, ParseError>::Err(ParseError::unexpected_byte(1, buf.get(5), 5));
+            },
+        };
+        let checksum = read_u32_be(buf, 16);
+        verify_checksum_field(checksum, buf)?;
+        let hdr = PacketHeader { magic: buf.slice(0, 4).to_utf8(), version: ver, packet_type: ptype, flags: buf.get(6), sequence_id: read_u32_be(buf, 8), payload_len: read_u32_be(buf, 12), checksum: checksum };
+        Result::<ParsedPacket, ParseError>::Ok(ParsedPacket { header: hdr, remainder_offset: header_size(), remainder_len: buf.len() - header_size() })
+    }
+
+    pub fn is_flag_set(&self, flag: i64) -> bool
+        requires flag >= 0 {
+        if flag == 0 {
+            return true;
+        }
+        self.flags / flag % 2 == 1
+    }
+
+    pub fn serialize_to_bytes(&self) -> Bytes
+        ensures result.len() == 20 {
+        let mut out = Bytes::new();
+        out.push(67);
+        out.push(68);
+        out.push(78);
+        out.push(67);
+        out.push(self.version);
+        out.push(self.packet_type.to_u8());
+        out.push(self.flags);
+        out.push(0);
+        push_u32_be(&mut out, self.sequence_id);
+        push_u32_be(&mut out, self.payload_len);
+        let csum = if self.checksum != 0 {
+            compute_checksum(&out, 16)
+        } else {
+            0
+        };
+        push_u32_be(&mut out, csum);
+        out
+    }
+}
+
+fn validate_prefix(buf: &Bytes) -> Result<i64, ParseError> {
+    if buf.len() < header_size() {
+        return Result::<i64, ParseError>::Err(ParseError::buffer_too_small(header_size(), buf.len()));
+    }
+    let magic_slice = buf.slice(0, 4).to_utf8();
+    if magic_slice != "CDNC" {
+        return Result::<i64, ParseError>::Err(ParseError::invalid_header(magic_slice, 0));
+    }
+    let ver = buf.get(4);
+    if ver != protocol_version() {
+        return Result::<i64, ParseError>::Err(ParseError::unexpected_byte(protocol_version(), ver, 4));
+    }
+    Result::<i64, ParseError>::Ok(ver)
+}
+
+fn verify_checksum_field(checksum: i64, buf: &Bytes) -> Result<i64, ParseError>
+    requires buf.len() >= 16 {
+    if checksum != 0 {
+        let computed = compute_checksum(buf, 16);
+        if checksum != computed {
+            return Result::<i64, ParseError>::Err(ParseError::checksum_mismatch(checksum, computed, 16));
+        }
+    }
+    Result::<i64, ParseError>::Ok(checksum)
+}

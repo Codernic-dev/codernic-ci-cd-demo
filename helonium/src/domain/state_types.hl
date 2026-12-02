@@ -1,0 +1,145 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Typestate Status, Transition Proofs, and Consistent Transition Log Domain.
+
+#[capabilities(pure)]
+
+#[derive(Copy)]
+pub struct TransitionProof {
+    pub from: StateStatus,
+    pub to: StateStatus,
+    pub step_number: i64,
+    pub reason: str,
+}
+
+#[derive(Copy)]
+pub struct TransitionRecord {
+    pub from: StateStatus,
+    pub to: StateStatus,
+    pub step_number: i64,
+    pub reason: str,
+}
+
+pub struct TransitionLog {
+    records: Vec<TransitionRecord>,
+}
+
+#[derive(Copy)]
+pub enum StateStatus {
+    Created,
+    Running,
+    Paused,
+    Completed,
+    Failed,
+}
+
+impl StateStatus {
+    pub fn is_terminal(&self) -> bool {
+        match *self {
+            StateStatus::Completed => true,
+            StateStatus::Failed => true,
+            _ => false,
+        }
+    }
+
+    pub fn name(&self) -> str
+        ensures result.len() > 0 {
+        match *self {
+            StateStatus::Created => "Created",
+            StateStatus::Running => "Running",
+            StateStatus::Paused => "Paused",
+            StateStatus::Completed => "Completed",
+            StateStatus::Failed => "Failed",
+        }
+    }
+
+    pub fn equals(&self, other: StateStatus) -> bool {
+        self.name() == other.name()
+    }
+}
+
+impl TransitionProof {
+    pub fn new(from: StateStatus, to: StateStatus, step_number: i64, reason: str) -> TransitionProof
+        requires is_valid_transition(from, to) && step_number >= 1 {
+        TransitionProof { from: from, to: to, step_number: step_number, reason: reason }
+    }
+
+    pub fn from_status(&self) -> StateStatus {
+        self.from
+    }
+
+    pub fn to_status(&self) -> StateStatus {
+        self.to
+    }
+
+    pub fn step_number(&self) -> i64
+        ensures result >= 1 {
+        self.step_number
+    }
+
+    pub fn reason(&self) -> str {
+        self.reason
+    }
+
+    pub fn to_record(&self) -> TransitionRecord {
+        TransitionRecord { from: self.from, to: self.to, step_number: self.step_number, reason: self.reason }
+    }
+}
+
+impl TransitionLog {
+    pub fn new() -> TransitionLog {
+        TransitionLog { records: Vec::<TransitionRecord>::new() }
+    }
+
+    pub fn len(&self) -> i64
+        ensures result >= 0 {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.len() == 0
+    }
+
+    pub fn get_record(&self, idx: i64) -> TransitionRecord
+        requires idx >= 0 {
+        self.records.get(idx)
+    }
+
+    pub fn last_record(&self) -> Option<TransitionRecord> {
+        let n = self.records.len();
+        if n == 0 {
+            return Option::<TransitionRecord>::None;
+        }
+        Option::<TransitionRecord>::Some(self.records.get(n - 1))
+    }
+
+    pub fn record(&mut self, proof: &TransitionProof) {
+        self.records.push(proof.to_record());
+    }
+
+    pub fn is_consistent(&self) -> bool {
+        let n = self.records.len();
+        if n <= 1 {
+            return true;
+        }
+        let mut i: i64 = 0;
+        while i < n - 1 {
+            let cur = self.records.get(i);
+            let next = self.records.get(i + 1);
+            if !cur.to.equals(next.from) || cur.step_number >= next.step_number {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+}
+
+pub fn is_valid_transition(from: StateStatus, to: StateStatus) -> bool {
+    match from {
+        StateStatus::Created => to.equals(StateStatus::Running),
+        StateStatus::Running => to.equals(StateStatus::Paused) || to.equals(StateStatus::Completed) || to.equals(StateStatus::Failed),
+        StateStatus::Paused => to.equals(StateStatus::Running) || to.equals(StateStatus::Failed),
+        StateStatus::Completed => false,
+        StateStatus::Failed => false,
+    }
+}

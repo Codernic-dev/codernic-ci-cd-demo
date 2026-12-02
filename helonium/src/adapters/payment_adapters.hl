@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// In-memory deterministic adapters for payment clock and audit sink ports.
+
+#[capabilities(pure)]
+
+use ports::payment_ports::*;
+
+#[derive(Copy)]
+pub struct StoredAuditRecord {
+    pub tx_id: i64,
+    pub from_label: str,
+    pub to_label: str,
+    pub reason: str,
+    pub timestamp_ms: i64,
+}
+
+pub struct InMemoryPaymentClock {
+    current_ms: i64,
+}
+
+pub struct InMemoryAuditSink {
+    records: Vec<StoredAuditRecord>,
+}
+
+impl InMemoryPaymentClock {
+    pub fn new(initial_ms: i64) -> InMemoryPaymentClock
+        requires initial_ms >= 0 {
+        InMemoryPaymentClock { current_ms: initial_ms }
+    }
+}
+
+impl PaymentClockPort for InMemoryPaymentClock {
+    pub fn now_ms(&self) -> i64
+        ensures result >= 0 {
+        self.current_ms
+    }
+
+    pub fn tick_ms(&mut self, delta_ms: i64) -> i64
+        requires delta_ms >= 0
+        ensures result >= 0 {
+        self.current_ms += delta_ms;
+        self.current_ms
+    }
+}
+
+impl InMemoryAuditSink {
+    pub fn new() -> InMemoryAuditSink {
+        InMemoryAuditSink { records: Vec::<StoredAuditRecord>::new() }
+    }
+
+    pub fn get_record(&self, idx: i64) -> StoredAuditRecord
+        requires idx >= 0 {
+        self.records.get(idx)
+    }
+}
+
+impl AuditSinkPort for InMemoryAuditSink {
+    pub fn record_entry(&mut self, tx_id: i64, from_label: str, to_label: str, reason: str, timestamp_ms: i64) -> i64
+        requires tx_id >= 0 && from_label.len() > 0 && to_label.len() > 0 && timestamp_ms >= 0
+        ensures result >= 1 {
+        self.records.push(StoredAuditRecord { tx_id: tx_id, from_label: from_label, to_label: to_label, reason: reason, timestamp_ms: timestamp_ms });
+        self.records.len()
+    }
+
+    pub fn entry_count(&self) -> i64
+        ensures result >= 0 {
+        self.records.len()
+    }
+}

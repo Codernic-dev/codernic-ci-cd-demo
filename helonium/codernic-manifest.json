@@ -1,0 +1,7 @@
+{
+  "name": "codernic-ci-cd-demo-helonium",
+  "version": "1.0.0",
+  "description": "Helonium v2.0 dual-stack migration of codernic-ci-cd-demo backend-rust (payments, zero-copy packets, typestate, DAG)",
+  "capabilities": ["pure", "fs", "time"],
+  "exports": ["payment_service", "zero_copy_service", "state_service", "dag_service"]
+}

@@ -1,0 +1,88 @@
+// Copyright (c) 2026 Tadeop / Codernic AI Engineering. All rights reserved.
+// Deterministic State Machine Transitions and Lifecycle Outcomes.
+
+#[capabilities(pure)]
+
+use domain::state_types::*;
+
+#[derive(Copy)]
+pub struct StateMachine {
+    pub id: i64,
+    pub payload: str,
+    pub step_number: i64,
+    pub current: StateStatus,
+}
+
+#[derive(Copy)]
+pub struct TransitionStep {
+    pub machine: StateMachine,
+    pub proof: TransitionProof,
+}
+
+impl StateMachine {
+    pub fn new(id: i64, payload: str) -> StateMachine
+        requires id >= 0 {
+        StateMachine { id: id, payload: payload, step_number: 0, current: StateStatus::Created }
+    }
+
+    pub fn status(&self) -> StateStatus {
+        self.current
+    }
+
+    pub fn state_name(&self) -> str
+        ensures result.len() > 0 {
+        self.current.name()
+    }
+
+    pub fn transition(self, next: StateStatus, reason: str) -> Result<TransitionStep, str> {
+        if !is_valid_transition(self.current, next) {
+            return Result::<TransitionStep, str>::Err("Invalid transition from " + self.current.name() + " to " + next.name());
+        }
+        let next_step = self.step_number + 1;
+        let proof = TransitionProof::new(self.current, next, next_step, reason);
+        let next_machine = StateMachine { id: self.id, payload: self.payload, step_number: next_step, current: next };
+        Result::<TransitionStep, str>::Ok(TransitionStep { machine: next_machine, proof: proof })
+    }
+
+    pub fn start(self, reason: str) -> TransitionStep
+        requires self.current.equals(StateStatus::Created) {
+        let next_step = self.step_number + 1;
+        let proof = TransitionProof::new(StateStatus::Created, StateStatus::Running, next_step, reason);
+        TransitionStep { machine: StateMachine { id: self.id, payload: self.payload, step_number: next_step, current: StateStatus::Running }, proof: proof }
+    }
+
+    pub fn pause(self, reason: str) -> TransitionStep
+        requires self.current.equals(StateStatus::Running) {
+        let next_step = self.step_number + 1;
+        let proof = TransitionProof::new(StateStatus::Running, StateStatus::Paused, next_step, reason);
+        TransitionStep { machine: StateMachine { id: self.id, payload: self.payload, step_number: next_step, current: StateStatus::Paused }, proof: proof }
+    }
+
+    pub fn complete(self, reason: str) -> TransitionStep
+        requires self.current.equals(StateStatus::Running) {
+        let next_step = self.step_number + 1;
+        let proof = TransitionProof::new(StateStatus::Running, StateStatus::Completed, next_step, reason);
+        TransitionStep { machine: StateMachine { id: self.id, payload: self.payload, step_number: next_step, current: StateStatus::Completed }, proof: proof }
+    }
+
+    pub fn fail(self, reason: str) -> TransitionStep
+        requires self.current.equals(StateStatus::Running) {
+        let next_step = self.step_number + 1;
+        let proof = TransitionProof::new(StateStatus::Running, StateStatus::Failed, next_step, reason);
+        TransitionStep { machine: StateMachine { id: self.id, payload: self.payload, step_number: next_step, current: StateStatus::Failed }, proof: proof }
+    }
+
+    pub fn resume(self, reason: str) -> TransitionStep
+        requires self.current.equals(StateStatus::Paused) {
+        let next_step = self.step_number + 1;
+        let proof = TransitionProof::new(StateStatus::Paused, StateStatus::Running, next_step, reason);
+        TransitionStep { machine: StateMachine { id: self.id, payload: self.payload, step_number: next_step, current: StateStatus::Running }, proof: proof }
+    }
+
+    pub fn abort(self, reason: str) -> TransitionStep
+        requires self.current.equals(StateStatus::Paused) {
+        let next_step = self.step_number + 1;
+        let proof = TransitionProof::new(StateStatus::Paused, StateStatus::Failed, next_step, reason);
+        TransitionStep { machine: StateMachine { id: self.id, payload: self.payload, step_number: next_step, current: StateStatus::Failed }, proof: proof }
+    }
+}
